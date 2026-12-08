@@ -69,6 +69,6 @@ dplyr::glimpse(mdd_v99)
 
 # Export it
 write.csv(x = mdd_v99, row.names = FALSE, na = "",
-  file = file.path("data", "mdd", paste0("mdd_", mdd_ver, "_synonyms.csv")))
+  file = file.path("data", paste0("mdd_", mdd_ver, "_synonyms.csv")))
 
 # End ----
