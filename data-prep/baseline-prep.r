@@ -27,16 +27,48 @@ dplyr::glimpse(baseline_v01)
 ## ---------------------------------- ##
 
 # Remove any rows where a species is not known
-baseline_df <- baseline_v01 %>% 
+baseline_v02 <- baseline_v01 %>% 
   dplyr::filter(nchar(scientificName) > 0) %>% 
   dplyr::filter(scientificName %in% c("1969-03-13", "1973-03-07", "1979-04-28") != TRUE)
 
 # Check lost rows
-message(nrow(baseline_v01) - nrow(baseline_df), " rows lost.")
+message(nrow(baseline_v01) - nrow(baseline_v02), " rows lost.")
+
+## ---------------------------------- ##
+# Remove Non-Mammals ----
+## ---------------------------------- ##
+
+# Filter out non-mammals
+baseline_v03 <- baseline_v02 %>% 
+  dplyr::filter(scientificName != "Arthropoda") %>% 
+  dplyr::filter(!order %in% c("Anura", "Caudata", "Diptera", "Gruiformes", "Passeriformes",
+    "Piciformes", "Strigiformes", "Perciformes", "Salmoniformes")) %>% 
+  dplyr::filter(!family %in% c("Colubridae", "Emydidae", "Phrynosomatidae", "Pleuroceridae", "Viperidae"))
+
+# Check that only unwanted rows were lost
+supportR::diff_check(old = unique(baseline_v02$order), new = unique(baseline_v03$order))
+supportR::diff_check(old = unique(baseline_v02$family), new = unique(baseline_v03$family))
+
+# Check lost rows
+message(nrow(baseline_v02) - nrow(baseline_v03), " rows lost.")
+
+## ---------------------------------- ##
+# Remove Uncertain IDs ----
+## ---------------------------------- ##
+
+# Filter out (possible) mammals that are not well-identified
+baseline_v04 <- baseline_v03 %>% 
+  dplyr::filter(!scientificName %in% c("incertae sedis", "Mammalia", "Animalia", "Chordata"))
+
+# Check lost rows
+message(nrow(baseline_v03) - nrow(baseline_v04), " rows lost.")
 
 ## ---------------------------------- ##
 # Separate Trait Data ----
 ## ---------------------------------- ##
+
+# Make a final 'baseline' object from which to separate taxon and trait info
+baseline_df <- baseline_v04
 
 # Make a traits-only data object
 trait_v01 <- baseline_df %>% 
@@ -118,9 +150,15 @@ supportR::diff_check(old = names(baseline_df), new = names(tax_v03))
 # Export ----
 ## ---------------------------------- ##
 
+# Final structure check
+dplyr::glimpse(trait_v03)
+
 # Export trait data
 write.csv(x = trait_v03, row.names = FALSE, na = "",
   file = file.path("data", "ranges_traits-only.csv"))
+
+# Final taxonomic structure check
+dplyr::glimpse(tax_v03)
 
 # Export taxonomic data
 write.csv(x = tax_v03, row.names = FALSE, na = "",
