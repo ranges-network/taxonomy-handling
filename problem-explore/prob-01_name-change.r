@@ -26,116 +26,126 @@ focal_tax <- "Poliocitellus franklinii"
 # Find Aliases ----
 ## ---------------------------------- ##
 
-# Read in MDD's synonymy file
-mdd_db <- read.csv(file.path("data", "mdd", "Species_Syn_Current_v2.5.csv"))
+# Get the most recent MDD synonym file version
+(mdd_recent <- sort(dir(path = file.path("data"), pattern = "mdd_v\\d\\.\\d_synonyms.csv")))
+mdd <- read.csv(file.path("data", mdd_recent))
+rm(list = "mdd_recent"); gc()
 
 # Check structure
-dplyr::glimpse(mdd_db)
+dplyr::glimpse(mdd)
 
 # Find the syonyms/aliases of the provided taxon
-(syns <- find_alias(mdd = mdd_db, sp = focal_tax))
+focal_syns <- find_alias(authority = mdd, sp = focal_tax)
+
+# What synonyms were found?
+focal_syns
 
 ## ---------------------------------- ##
-# Find Focal Taxon's Trait Data ----
+# Find Taxon in Ranges Database ----
 ## ---------------------------------- ##
 
-# Load network trait data
-rng_df <- read.csv(file.path("data", "Ranges_Baseline_Traits_Jan-Feb2024.csv"))
+# Get the taxonomic information from Ranges' baseline (v1.0) data
+tax <- read.csv(file.path("data", "ranges_taxonomy-only.csv"))
 
 # Check structure
-dplyr::glimpse(rng_df)
+dplyr::glimpse(tax)
 
-# Do needed wrangling
-rng_df_v2 <- rng_df %>% 
-  dplyr::mutate(
-    sciTemp = paste(genus, specificEpithet),
-    sciNoAuth = gsub(pattern = "\\s*\\([^)]*\\)", replacement = "", scientificName),
-    .before = dplyr::everything())
-
-# Identify matches to any synonyms of the focal taxon
-rng_sub <- rng_df_v2 %>% 
-  dplyr::filter(sciTemp %in% c(focal_tax, syns) |
-    sciNoAuth %in% c(focal_tax, syns))
-
-# Check some key columns
-unique(rng_sub$scientificName)
-unique(rng_sub$sciNoAuth)
-unique(rng_sub$sciTemp)
+# Identify matches to any synyonyms of the focal taxon
+tax_sub <- tax %>% 
+  dplyr::filter(scientificName %in% c(focal_tax, focal_syns))
 
 # Check structure
-dplyr::glimpse(rng_sub)
+dplyr::glimpse(tax_sub)
+
+# Check key columns
+unique(tax_sub$scientificName)
+
+# Get the authority of the focal taxon
+(focal_auth <- dplyr::filter(tax_sub, scientificName == focal_tax)$nameAuthority)
 
 ## ---------------------------------- ##
 # Diagnose Severity of Change ----
 ## ---------------------------------- ##
 
-# Quantify number of traits/institutions that would be affected by a change to the name
-rng_qc <- rng_sub %>% 
-  ## Can exclude rows where the focal taxon is already correct
-  dplyr::filter(sciNoAuth != focal_tax) %>% 
-  ## Flip to long format in order to count traits with observations
-  dplyr::mutate(dplyr::across(.cols = dplyr::everything(), .fns = as.character)) %>% 
-  tidyr::pivot_longer(cols = -sciTemp:-fieldNotes,
-    names_to = "trait", values_to = "value") %>% 
-  dplyr::filter(!is.na(value) & nchar(value) > 0) %>% 
-  ## Remove traits where changes would be low severity
-  dplyr::filter(!trait %in% c("sex") & 
-    stringr::str_detect(string = trait, pattern = "_inferred") != TRUE)
+# Quantify the number of occurrences that use a synonym
+tax_qc <- tax_sub %>% 
+  dplyr::group_by(scientificName, occurrenceIdentifiers) %>%
+  dplyr::summarize(
+    oldOccurrenceCount = stringr::str_count(string = occurrenceIdentifiers, pattern = " ;; ") + 1,
+    .groups = "drop") %>% 
+  dplyr::mutate(status = ifelse(scientificName == focal_tax,
+    yes = "unchanged", paste0("changed to '", focal_tax, "'"))) %>% 
+  dplyr::mutate(newOccurrenceCount = ifelse(scientificName == focal_tax, 
+    yes = sum(oldOccurrenceCount, na.rm = TRUE), 
+    no = 0)) %>% 
+  dplyr::relocate(status, dplyr::ends_with("OccurrenceCount"), 
+    .after = scientificName)
 
 # Check structure
-dplyr::glimpse(rng_qc)
-unique(rng_qc$sciNoAuth)
+dplyr::glimpse(tax_qc)
 
-# Message how many traits are affected
-message(nrow(rng_qc), " observations of ", length(unique(rng_qc$trait)), " traits would be affected by changing this species name (out of ", nrow(rng_sub), " observations of this taxon by any name with data for at least one trait)")
+# Get some key metrics
+(ct_focal <- dplyr::filter(tax_qc, scientificName == focal_tax)$oldOccurrenceCount)
+(ct_change <- sum(dplyr::filter(tax_qc, scientificName != focal_tax)$oldOccurrenceCount, na.rm = TRUE))
+(ct_perc <- round(x = (ct_change / max(tax_qc$newOccurrenceCount)) * 100))
 
-# If there's anything here, export it as a diagnostic
-if(nrow(rng_qc) != 0){
-  write.csv(x = rng_qc, row.names = FALSE, na = '',
-    file = file.path("data", "diagnostic", paste0("type-1-name-change-effects_", 
-      gsub(" ", "-", tolower(focal_tax)), ".csv")))
-}
+# Message how many occurrences are affected
+message(ct_change, " occurrences changed to ", focal_tax,
+  " (originally at ", ct_focal, " records). This is a ", 
+  ifelse(ct_perc > 0, yes = "+", no = "-"), ct_perc, "% change." )
+
+# Assemble diagnostic file name
+(diag_filename <- paste0("type-1-name-change-effects_", gsub(" ", "-", tolower(focal_tax)), ".csv"))
+
+# Export it as a diagnostic
+write.csv(x = tax_qc, row.names = FALSE, na = '',
+  file = file.path("data", "diagnostic", diag_filename))
+  
+## ---------------------------------- ##
+# Make Change ----
+## ---------------------------------- ##
+
+# Split off the rows that are unaffected
+tax_nochange <- dplyr::filter(tax, !scientificName %in% c(focal_tax, focal_syns))
+
+# If that doesn't accidentally lose rows...
+if(nrow(tax) == nrow(tax_sub) + nrow(tax_nochange)) {
+
+  # Update the scientific name(s) accordingly
+  tax_v02 <- tax_sub %>% 
+    dplyr::mutate(
+      scientificName = ifelse(scientificName %in% focal_syns,
+        yes = focal_tax, no = scientificName),
+      nameAuthority = ifelse(scientificName %in% focal_syns,
+        yes = focal_auth, no = nameAuthority)) %>% 
+    dplyr::group_by(order, family, genus, specificEpithet, scientificName, nameAuthority) %>% 
+    dplyr::summarize(occurrenceIdentifiers = paste(occurrenceIdentifiers, collapse = " ;; "),
+      .groups = "drop")
+
+  # If it does lose rows, error out
+  } else { stop("Unexpected rows lost! Check filter code") }
 
 ## ---------------------------------- ##
-# Replace Synonyms ----
+# Recombine with Unaffected Taxa ----
 ## ---------------------------------- ##
-
-# Identify the taxonomic authority of the correct name
-tax_auth <- rng_sub %>% 
-  dplyr::filter(sciNoAuth == focal_tax) %>% 
-  dplyr::mutate(taxAuthority = gsub(pattern = focal_tax, replacement = "", x = scientificName)) %>% 
-  dplyr::pull(taxAuthority) %>% 
-  unique()
-
-# Append it to the focal taxon vector
-(focal_w_tax <- paste0(focal_tax, tax_auth))
-
-# Split off rows that won't be affected
-rng_df_nochange <- rng_df_v2 %>% 
-  dplyr::filter(sciNoAuth %in% syns != TRUE)
-
-# Actually do the replacing of the taxonomic name where it's needed
-rng_df_change <- rng_df_v2 %>% 
-  dplyr::filter(sciNoAuth %in% syns) %>% 
-  dplyr::mutate(change_status = "species name updated",
-    .before = dplyr::everything()) %>% 
-  dplyr::mutate(scientificName = focal_w_tax[1])
-
-# Make sure that split doesn't lose any rows
-nrow(rng_df_v2) == nrow(rng_df_nochange) + nrow(rng_df_change)
 
 # Recombine
-rng_df_revized <- dplyr::bind_rows(rng_df_change, rng_df_nochange) %>% 
-  dplyr::select(-sciTemp, -sciNoAuth)
+tax_revized <- dplyr::bind_rows(tax_nochange, tax_v02)
 
-# Make sure we didn't gain/lose any columns (other than 'change_status')
-supportR::diff_check(old = names(rng_df), new = names(rng_df_revized))
+# Check that worked
+## Actual name is still there
+focal_tax %in% tax_revized$scientificName
+## No alias is still included
+all(!focal_syns %in% tax_revized$scientificName)
+
+# Make sure we didn't gain/lose any columns
+supportR::diff_check(old = names(tax), new = names(tax_revized))
 
 # Check structure
-dplyr::glimpse(rng_df_revized)
+dplyr::glimpse(tax_revized)
 
 # Export it locally
-write.csv(rng_df_revized, row.names = FALSE, na = "",
+write.csv(tax_revized, row.names = FALSE, na = "",
   file.path("data", "revision-quarantine", paste0("Ranges_Baseline_Traits_Jan-Feb2024", "_updated-on-", Sys.Date(), ".csv")))
 
 # End ----
