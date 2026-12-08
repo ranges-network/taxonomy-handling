@@ -64,30 +64,6 @@ baseline_v04 <- baseline_v03 %>%
 message(nrow(baseline_v03) - nrow(baseline_v04), " rows lost.")
 
 ## ---------------------------------- ##
-# Remove 'Sex Only' Observations ----
-## ---------------------------------- ##
-
-# Identify the trait columns other than sex
-(nonsex_traits <- setdiff(x = names(dplyr::select(baseline_v04, body_mass_ambiguous:vagina_state)),
-  y = "sex"))
-
-# Remove observations where only sex is recorded
-baseline_v05 <- baseline_v04 %>% 
-  # Count non-empty traits (other than sex)
-  dplyr::mutate(other_trait_ct = rowSums(!is.na(dplyr::pick(dplyr::all_of(nonsex_traits))) &
-    dplyr::pick(dplyr::all_of(nonsex_traits)) != "")) %>% 
-  # Keep only rows with at least one other trait
-  dplyr::filter(other_trait_ct > 0) %>% 
-  # Ditch count column
-  dplyr::select(-other_trait_ct)
-
-# Check structure
-dplyr::glimpse(baseline_v05)
-
-# Check lost rows
-message(nrow(baseline_v04) - nrow(baseline_v05), " rows lost.")
-
-## ---------------------------------- ##
 # Separate Trait Data ----
 ## ---------------------------------- ##
 
