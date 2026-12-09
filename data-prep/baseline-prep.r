@@ -143,27 +143,38 @@ tax_v03 <- tax_v02 %>%
   # Remove superseded scientific name column
   dplyr::select(-scientificName) %>% 
   # Do some position housekeeping
-  dplyr::relocate(subSpecificEpithet, .after = specificEpithet) %>% 
-  dplyr::relocate(occurrenceIdentifiers, .after = dplyr::everything())
+  dplyr::relocate(subSpecificEpithet, nameAuthority, .after = specificEpithet)
 
 # Check structure
 dplyr::glimpse(tax_v03)
+
+# Collapse occurrence again in case some rows are now duplicates
+tax_v04 <- tax_v03 %>% 
+  dplyr::group_by(dplyr::across(dplyr::all_of(setdiff(x = names(tax_v03), y = "occurrenceIdentifiers")))) %>% 
+  dplyr::summarize(occurrenceIdentifiers = paste(occurrenceIdentifiers, collapse = " ;; "),
+    .groups = "drop")
+
+# Check structure
+dplyr::glimpse(tax_v04)
+
+# How many rows does this lose?
+message(nrow(tax_v03) - nrow(tax_v04), " non-unique taxa discovered (out of ", nrow(tax_v03), ")")
 
 ## ---------------------------------- ##
 # Quality Control Check ----
 ## ---------------------------------- ##
 
 # Confirm that no columns were lost
-## Should only be the new taxonomy columns
-supportR::diff_check(old = names(baseline_df), new = c(names(trait_v03), names(tax_v03)))
+## Should be some changeover in taxon names
+supportR::diff_check(old = names(baseline_df), new = c(names(trait_v03), names(tax_v04)))
 
 # See what was in baseline but not in trait data
-## Should just be taxonomic columns
+## Should just be original taxonomic columns
 supportR::diff_check(old = names(baseline_df), new = names(trait_v03))
 
 # See what was in baseline but not in taxonomy data
-## Should be all trait columns (again, plus the new tax column)
-supportR::diff_check(old = names(baseline_df), new = names(tax_v03))
+## Should be all trait columns (again, plus the new tax columns)
+supportR::diff_check(old = names(baseline_df), new = names(tax_v04))
 
 ## ---------------------------------- ##
 # Export ----
@@ -177,10 +188,10 @@ write.csv(x = trait_v03, row.names = FALSE, na = "",
   file = file.path("data", "ranges_traits-only.csv"))
 
 # Final taxonomic structure check
-dplyr::glimpse(tax_v03)
+dplyr::glimpse(tax_v04)
 
 # Export taxonomic data
-write.csv(x = tax_v03, row.names = FALSE, na = "",
+write.csv(x = tax_v04, row.names = FALSE, na = "",
   file = file.path("data", "ranges_taxonomy-only.csv"))
 
 # End ----
