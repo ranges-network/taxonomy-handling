@@ -30,21 +30,22 @@ dplyr::glimpse(mdd_v01)
 # Get only needed columns
 mdd_v02 <- mdd_v01 %>% 
   dplyr::rename_with(.fn = ~ gsub(pattern = "MDD_", replacement = "", x = .)) %>% 
-  dplyr::select(species, normalized_original_combination,
-    validity, order, family, genus, specificEpithet, author, year)
+  dplyr::select(order, family, genus, specificEpithet, subspecificEpithet,
+    author, year, normalized_original_combination, validity)
 
 # Check structure
 dplyr::glimpse(mdd_v02)
 
 # Match names to what's in baseline taxonomy columns
-mdd_v03 <- mdd_v02 %>% 
-  dplyr::rename(scientificName = species) %>% 
-  dplyr::relocate(order:specificEpithet,
-    .before = dplyr::everything()) %>% 
-  dplyr::mutate(nameAuthority = paste(author, year),
-    binomialName = ifelse(nchar(genus) > 0 & nchar(specificEpithet) > 0,
-      yes = paste(genus, specificEpithet), no = NA),
-    .after = specificEpithet) %>% 
+mdd_v03 <- mdd_v02 %>%
+  dplyr::rename(subSpecificEpithet = subspecificEpithet) %>%
+  # Replace unknown placement with true `NA`s
+  dplyr::mutate(dplyr::across(.cols = order:subSpecificEpithet,
+    .fns = ~ ifelse(. == "incertae_sedis", yes = NA, no = .))) %>%
+  # Use the same "Author, Year" format as the baseline authorities
+  dplyr::mutate(nameAuthority = ifelse(is.na(year),
+    yes = author, no = paste(author, year, sep = ", ")),
+    .after = subSpecificEpithet) %>%
   dplyr::select(-author, -year)
 
 # Check structure
@@ -61,7 +62,9 @@ dplyr::glimpse(mdd_v04)
 ## ---------------------------------- ##
 
 # Make a final object
-mdd_v99 <- mdd_v04
+mdd_v99 <- mdd_v04 %>% 
+  dplyr::rename(originalName = normalized_original_combination,
+    originalNameValidity = validity)
 
 # Check its structure
 dplyr::glimpse(mdd_v99)
