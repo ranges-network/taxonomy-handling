@@ -124,6 +124,8 @@ tax_v03 <- tax_v02 %>%
   dplyr::mutate(nameAuthority = stringr::str_extract(string = scientificName, pattern = "\\s*\\([^)]*\\)")) %>% 
   dplyr::mutate(nameAuthority = gsub(pattern = "\\s*\\(|\\)", replacement = "", x = nameAuthority)) %>% 
   dplyr::mutate(scientificName = gsub("\\s*\\([^)]*\\)", "", scientificName)) %>% 
+  dplyr::mutate(binomialName = ifelse(nchar(genus) > 0 & nchar(specificEpithet) > 0,
+    yes = paste(genus, specificEpithet), no = NA)) %>% 
   dplyr::relocate(scientificName, occurrenceIdentifiers,
     .after = dplyr::everything())
 

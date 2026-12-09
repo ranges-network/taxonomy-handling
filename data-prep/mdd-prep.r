@@ -42,6 +42,8 @@ mdd_v03 <- mdd_v02 %>%
   dplyr::relocate(order:specificEpithet,
     .before = dplyr::everything()) %>% 
   dplyr::mutate(nameAuthority = paste(author, year),
+    binomialName = ifelse(nchar(genus) > 0 & nchar(specificEpithet) > 0,
+      yes = paste(genus, specificEpithet), no = NA),
     .after = specificEpithet) %>% 
   dplyr::select(-author, -year)
 
