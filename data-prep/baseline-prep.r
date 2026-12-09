@@ -17,7 +17,7 @@ source(file = file.path("-setup.r"))
 rm(list = ls()); gc()
 
 # Load Ranges data
-baseline_v01 <- read.csv(file.path("data", "Ranges_Baseline_Traits_Jan-Feb2024.csv"))
+baseline_v01 <- read.csv(file.path("data", "ranges", "Ranges_Baseline_Traits_Jan-Feb2024.csv"))
 
 # Check structure
 dplyr::glimpse(baseline_v01)
