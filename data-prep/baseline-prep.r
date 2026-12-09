@@ -121,13 +121,30 @@ dplyr::glimpse(tax_v02)
 
 # Do some useful wrangling of the taxonomy data now
 tax_v03 <- tax_v02 %>%
+  # Split taxonomic authority with parentheses to a new column
   dplyr::mutate(nameAuthority = stringr::str_extract(string = scientificName, pattern = "\\s*\\([^)]*\\)")) %>% 
   dplyr::mutate(nameAuthority = gsub(pattern = "\\s*\\(|\\)", replacement = "", x = nameAuthority)) %>% 
-  dplyr::mutate(scientificName = gsub("\\s*\\([^)]*\\)", "", scientificName)) %>% 
-  dplyr::mutate(binomialName = ifelse(nchar(genus) > 0 & nchar(specificEpithet) > 0,
-    yes = paste(genus, specificEpithet), no = NA)) %>% 
-  dplyr::relocate(scientificName, occurrenceIdentifiers,
-    .after = dplyr::everything())
+  dplyr::mutate(scientificName = gsub("\\s*\\([^)]*\\)", "", scientificName)) %>%
+  # Split authority without parentheses to the same column
+  ## Authority starts at the first capitalized word after the genus or at a name particle (e.g., "de", "von", "d'")
+  dplyr::mutate(scientificName = stringr::str_squish(string = scientificName)) %>%
+  dplyr::mutate(nameAuthority = ifelse(is.na(nameAuthority),
+    yes = stringr::str_extract(string = scientificName,
+      pattern = "(?<=\\s)(\\p{Lu}|(de|da|du|van|von|der|la|le)\\s|d').*$"),
+    no = nameAuthority)) %>%
+  dplyr::mutate(scientificName = stringr::str_squish(stringr::str_remove(string = scientificName,
+    pattern = "(?<=\\s)(\\p{Lu}|(de|da|du|van|von|der|la|le)\\s|d').*$"))) %>%
+  # Split subspecies epithet to a new column as well
+  tidyr::separate_wider_delim(cols = scientificName, names = c("junk_gen", "junk_sp", "subSpecificEpithet"),
+    delim = " ", too_few = "align_start", too_many = "merge", cols_remove = FALSE) %>% 
+  dplyr::mutate(genus = ifelse(nchar(genus) == 0 | is.na(genus), yes = junk_gen, no = genus),
+    specificEpithet = ifelse(nchar(specificEpithet) == 0 | is.na(specificEpithet), yes = junk_sp, no = specificEpithet)) %>% 
+  dplyr::select(-dplyr::starts_with("junk")) %>% 
+  # Remove superseded scientific name column
+  dplyr::select(-scientificName) %>% 
+  # Do some position housekeeping
+  dplyr::relocate(subSpecificEpithet, .after = specificEpithet) %>% 
+  dplyr::relocate(occurrenceIdentifiers, .after = dplyr::everything())
 
 # Check structure
 dplyr::glimpse(tax_v03)
