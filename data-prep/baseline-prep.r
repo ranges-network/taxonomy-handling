@@ -137,8 +137,9 @@ tax_v03 <- tax_v02 %>%
   # Split subspecies epithet to a new column as well
   tidyr::separate_wider_delim(cols = scientificName, names = c("junk_gen", "junk_sp", "subSpecificEpithet"),
     delim = " ", too_few = "align_start", too_many = "merge", cols_remove = FALSE) %>% 
-  dplyr::mutate(genus = ifelse(nchar(genus) == 0 | is.na(genus), yes = junk_gen, no = genus),
-    specificEpithet = ifelse(nchar(specificEpithet) == 0 | is.na(specificEpithet), yes = junk_sp, no = specificEpithet)) %>% 
+  ## The scientific name has the name that the record used (the separate columns can have a different name)
+  dplyr::mutate(genus = ifelse(is.na(junk_gen), yes = dplyr::na_if(genus, ""), no = junk_gen),
+    specificEpithet = ifelse(is.na(junk_sp), yes = dplyr::na_if(specificEpithet, ""), no = junk_sp)) %>% 
   dplyr::select(-dplyr::starts_with("junk")) %>% 
   # Remove superseded scientific name column
   dplyr::select(-scientificName) %>% 
