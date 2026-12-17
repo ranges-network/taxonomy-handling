@@ -15,6 +15,10 @@ source(file = file.path("-setup.r"))
 # Clear environment
 rm(list = ls()); gc()
 
+# Load custom functions
+purrr::walk(.x = dir(file.path("tools"), pattern = "*.r"),
+  .f = ~ source(file.path("tools", .x)))
+
 # Identify the current name of the species that lost one or more subspecies to a split
 focal_tax <- "Urocitellus mollis"
 
@@ -40,10 +44,20 @@ dplyr::glimpse(mdd)
 # Find Candidate Species ----
 ## ---------------------------------- ##
 
+# Find the syonyms/aliases of the provided taxon
+focal_syns <- find_alias(authority = mdd, sp = focal_tax)
+
+# What synonyms were found?
+focal_syns
+
+# Get the species-level names of the focal taxon (current name and old names)
+(focal_names <- c(focal_tax, focal_syns[stringr::str_count(string = focal_syns, pattern = " ") == 1]))
+
 # Find the species that MDD split out of the focal taxon
-## These have an old name that is a subspecies of the focal taxon
+## These have an old name that is a subspecies of one of the focal names
 split_tax <- mdd %>% 
-  dplyr::filter(stringr::str_starts(string = originalName, pattern = paste0(focal_tax, " "))) %>% 
+  dplyr::filter(stringr::word(string = originalName, start = 1, end = 2) %in% focal_names &
+    stringr::str_count(string = originalName, pattern = " ") == 2) %>% 
   dplyr::mutate(currentName = paste(genus, specificEpithet)) %>% 
   dplyr::filter(currentName != focal_tax) %>% 
   dplyr::pull(currentName) %>% 
@@ -65,10 +79,10 @@ if(length(split_tax) == 0) stop("MDD has no species that was split out of '", fo
 # Identify the rows where the name cannot show the correct candidate
 ## A row with a subspecies is trackable (see problem #3)
 tax_sub <- tax %>% 
-  dplyr::filter(paste(genus, specificEpithet) == focal_tax & is.na(subSpecificEpithet))
+  dplyr::filter(paste(genus, specificEpithet) %in% focal_names & is.na(subSpecificEpithet))
 
 # Error out if there is nothing to change or diagnose
-if(nrow(tax_sub) == 0) stop("No Ranges taxon uses '", focal_tax, "' without a subspecies")
+if(nrow(tax_sub) == 0) stop("No Ranges taxon uses '", focal_tax, "' or one of its synonyms without a subspecies")
 
 # Check structure
 dplyr::glimpse(tax_sub)
