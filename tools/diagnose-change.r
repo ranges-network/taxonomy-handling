@@ -9,7 +9,7 @@
 #'
 #' @importFrom magrittr %>%
 #'
-#' @return (data.frame) One row for each row of `old`. The "old" columns have the prefix "old" (e.g., "oldGenus").
+#' @return (data.frame) One row for each row of `old`. The "old" columns have the prefix "old" (e.g., "oldGenus"). An "old" value is `NA` if it is the same as the new value. "changeStatus" is `NA` if the row has no change.
 #'
 diagnose_change <- function(old = NULL, new = NULL, version = NULL,
   levels = c("order", "family", "genus", "specificEpithet", "subSpecificEpithet", "nameAuthority")){
@@ -32,6 +32,9 @@ diagnose_change <- function(old = NULL, new = NULL, version = NULL,
   # Identify the rows where one or more levels are different
   is_diff <- rowSums(is.na(old_lvls) != is.na(new_lvls) | (!is.na(old_lvls) & !is.na(new_lvls) & old_lvls != new_lvls)) > 0
 
+  # Keep an old value only if it is different from the new value
+  old_lvls[!is.na(old_lvls) & !is.na(new_lvls) & old_lvls == new_lvls] <- NA
+
   # Give the old columns their prefix (e.g., "genus" becomes "oldGenus")
   old_names <- paste0("old", toupper(substr(levels, start = 1, stop = 1)), substr(levels, start = 2, stop = nchar(levels)))
   names(old_lvls) <- old_names
@@ -39,7 +42,7 @@ diagnose_change <- function(old = NULL, new = NULL, version = NULL,
   # Assemble the diagnostic (each old column is immediately after its new column)
   diag_df <- dplyr::bind_cols(new_lvls, old_lvls) %>%
     dplyr::select(dplyr::all_of(c(rbind(levels, old_names)))) %>%
-    dplyr::mutate(changeStatus = paste0(ifelse(is_diff, yes = "changed", no = "unchanged"), " from v", version),
+    dplyr::mutate(changeStatus = ifelse(is_diff, yes = paste0("changed from v", version), no = NA),
       occurrenceCount = stringr::str_count(string = old$occurrenceIdentifiers, pattern = " ;; ") + 1)
 
   # Return it
