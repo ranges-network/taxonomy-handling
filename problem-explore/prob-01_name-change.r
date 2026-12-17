@@ -26,7 +26,7 @@ focal_tax <- "Poliocitellus franklinii"
 ranges_ver <- "1.0"
 
 ## ---------------------------------- ##
-# Find Aliases ----
+# Find Focal Species ----
 ## ---------------------------------- ##
 
 # Get the most recent MDD synonym file version
@@ -37,27 +37,8 @@ rm(list = "mdd_recent"); gc()
 # Check structure
 dplyr::glimpse(mdd)
 
-# Find the syonyms/aliases of the provided taxon
-focal_syns <- find_alias(authority = mdd, sp = focal_tax)
-
-# What synonyms were found?
-focal_syns
-
-# Identify the synonyms that MDD also uses for a different taxon
-(shared_syns <- unique(dplyr::filter(mdd, originalName %in% focal_syns &
-  paste(genus, specificEpithet) != focal_tax)$originalName))
-
-# Those names need a lump/split solution so remove them here
-if(length(shared_syns) > 0) {
-  warning("Synonyms shared with a different taxon were ignored: ", paste(shared_syns, collapse = "; "))
-  focal_syns <- setdiff(x = focal_syns, y = shared_syns) }
-
-# Get the MDD information for the current name of the focal taxon
-focal_mdd <- mdd %>% 
-  dplyr::filter(paste(genus, specificEpithet) == focal_tax & originalNameValidity == "species")
-
-# This must be exactly one row
-if(nrow(focal_mdd) != 1) stop("'", focal_tax, "' is not a current species name in MDD")
+# Find the current species in the focal taxon
+(focal_spp <- find_focal(authority = mdd, taxon = focal_tax))
 
 ## ---------------------------------- ##
 # Find Taxon in Ranges Database ----
@@ -69,12 +50,35 @@ tax <- read.csv(file.path("data", "ranges_taxonomy-only.csv"), na.strings = "")
 # Check structure
 dplyr::glimpse(tax)
 
-# Identify matches to any synyonyms of the focal taxon
-tax_sub <- tax %>% 
-  dplyr::filter(paste(genus, specificEpithet) %in% c(focal_tax, focal_syns))
+# Assemble the names to compare with the MDD names
+tax_names <- tax %>% 
+  dplyr::mutate(rowID = dplyr::row_number(),
+    binomialName = paste(genus, specificEpithet),
+    fullName = ifelse(is.na(subSpecificEpithet),
+      yes = binomialName, no = paste(binomialName, subSpecificEpithet)))
 
-# Error out if there is nothing to change or diagnose
-if(nrow(tax_sub) == 0) stop("No Ranges taxon uses '", focal_tax, "' or one of its synonyms")
+# Find the current species of each Ranges name
+name_key <- find_current_name(authority = mdd, names = tax_names$binomialName)
+
+# Check structure
+dplyr::glimpse(name_key)
+
+# Attach the current species
+tax_match <- dplyr::left_join(x = tax_names, y = name_key, by = c("binomialName" = "name"))
+
+# Identify the names that MDD links to a focal species but that do not have one current species in the focal taxon
+tax_ignored <- tax_match %>% 
+  dplyr::filter(!currentName %in% focal_spp$currentName) %>% 
+  tidyr::separate_longer_delim(cols = candidateNames, delim = "; ") %>% 
+  dplyr::filter(candidateNames %in% focal_spp$currentName)
+
+# Message the names that were ignored
+if(nrow(tax_ignored) > 0) {
+  message("Names ignored because they are ambiguous or MDD gives them to a different taxon: ", 
+  paste(unique(tax_ignored$fullName), collapse = "; ")) }
+
+# Keep the rows that are a focal species
+tax_sub <- dplyr::filter(tax_match, currentName %in% focal_spp$currentName)
 
 # Check structure
 dplyr::glimpse(tax_sub)
@@ -82,11 +86,16 @@ dplyr::glimpse(tax_sub)
 # Check key columns
 dplyr::distinct(tax_sub, genus, specificEpithet, subSpecificEpithet)
 
-# Get the authority of the focal taxon (in the Ranges format if possible)
-focal_auth <- dplyr::filter(tax_sub, paste(genus, specificEpithet) == focal_tax &
-  is.na(subSpecificEpithet) & !is.na(nameAuthority))$nameAuthority
-if(length(focal_auth) != 1) { focal_auth <- focal_mdd$nameAuthority }
-focal_auth
+# Get the Ranges authority of each focal species (if exactly one exists)
+ranges_auth <- tax_sub %>% 
+  dplyr::filter(fullName == currentName & !is.na(nameAuthority)) %>% 
+  dplyr::group_by(currentName) %>% 
+  dplyr::filter(dplyr::n() == 1) %>% 
+  dplyr::ungroup() %>% 
+  dplyr::select(currentName, rangesAuthority = nameAuthority)
+
+# Check the structure
+dplyr::glimpse(ranges_auth)
 
 ## ---------------------------------- ##
 # Make Change ----
@@ -94,14 +103,21 @@ focal_auth
 
 # Update the taxonomy of each row (one row out for each row in)
 tax_new <- tax_sub %>% 
+  dplyr::left_join(y = dplyr::rename_with(focal_spp, .fn = ~ paste0("mdd_", .)), 
+    by = c("currentName" = "mdd_currentName")) %>% 
+  dplyr::left_join(y = ranges_auth, by = "currentName") %>% 
   dplyr::mutate(
-    order = focal_mdd$order, 
-    family = focal_mdd$family,
-    ## A subspecies keeps its own authority
-    nameAuthority = ifelse(is.na(subSpecificEpithet) & paste(genus, specificEpithet) != focal_tax,
-      yes = focal_auth, no = nameAuthority),
-    genus = focal_mdd$genus,
-    specificEpithet = focal_mdd$specificEpithet)
+    ## A subspecies keeps its own authority (a species gets the Ranges format if possible)
+    nameAuthority = ifelse(is.na(subSpecificEpithet) & fullName != currentName,
+      yes = dplyr::coalesce(rangesAuthority, mdd_nameAuthority), no = nameAuthority),
+    order = mdd_order, 
+    family = mdd_family,
+    genus = mdd_genus,
+    specificEpithet = mdd_specificEpithet)
+
+# Message if there is nothing to change or diagnose
+if(nrow(tax_sub) == 0)
+  message("No Ranges taxon uses '", focal_tax, "' or one of its synonyms")
 
 # Check structure
 dplyr::glimpse(tax_new)
@@ -118,12 +134,12 @@ dplyr::glimpse(tax_qc)
 
 # Get some key metrics
 (ct_total <- sum(tax_qc$occurrenceCount, na.rm = TRUE))
-(ct_change <- sum(dplyr::filter(tax_qc, paste(oldGenus, oldSpecificEpithet) != focal_tax)$occurrenceCount, na.rm = TRUE))
+(ct_change <- sum(dplyr::filter(tax_qc, !is.na(oldGenus) | !is.na(oldSpecificEpithet))$occurrenceCount, na.rm = TRUE))
 (ct_perc <- round(x = (ct_change / ct_total) * 100))
 
 # Message how many occurrences are affected
 message(ct_change, " of the ", ct_total, " occurrences of ", focal_tax,
-  " (", ct_perc, "%) used a different name in v", ranges_ver, ".")
+  " (", ct_perc, "%) used a different species name in v", ranges_ver, ".")
 
 # Assemble diagnostic file name
 (diag_filename <- paste0("type-1-name-change-effects_", gsub(" ", "-", tolower(focal_tax)), ".csv"))
@@ -137,34 +153,38 @@ write.csv(x = tax_qc, row.names = FALSE, na = '',
 ## ---------------------------------- ##
 
 # Split off the rows that are unaffected
-tax_nochange <- dplyr::filter(tax, !paste(genus, specificEpithet) %in% c(focal_tax, focal_syns))
+tax_nochange <- tax_names %>% 
+  dplyr::filter(!rowID %in% tax_sub$rowID) %>% 
+  dplyr::select(dplyr::all_of(names(tax)))
 
 # Error out if that accidentally loses rows
 if(nrow(tax) != nrow(tax_sub) + nrow(tax_nochange)) stop("Unexpected rows lost! Check filter code")
 
 # Collapse the rows that are now the same taxon
 tax_v02 <- tax_new %>% 
-  dplyr::group_by(dplyr::across(dplyr::all_of(setdiff(x = names(tax_new), y = "occurrenceIdentifiers")))) %>% 
+  dplyr::select(dplyr::all_of(names(tax))) %>% 
+  dplyr::group_by(dplyr::across(dplyr::all_of(setdiff(x = names(tax), y = "occurrenceIdentifiers")))) %>% 
   dplyr::summarize(occurrenceIdentifiers = paste(occurrenceIdentifiers, collapse = " ;; "),
     .groups = "drop")
 
 # Recombine
 tax_revized <- dplyr::bind_rows(tax_nochange, tax_v02)
 
-# Check that worked
-## Actual name is still there
-focal_tax %in% paste(tax_revized$genus, tax_revized$specificEpithet)
-## No alias is still included
-all(!paste(tax_revized$genus, tax_revized$specificEpithet) %in% focal_syns)
+# Check structure
+dplyr::glimpse(tax_revized)
 
 # Make sure we didn't gain/lose any columns
 supportR::diff_check(old = names(tax), new = names(tax_revized))
 
-# Check structure
-dplyr::glimpse(tax_revized)
-
-# Export it locally
-write.csv(tax_revized, row.names = FALSE, na = "",
-  file.path("data", "revision-quarantine", paste0("Ranges_Baseline_Traits_Jan-Feb2024", "_updated-on-", Sys.Date(), ".csv")))
+# Error out if the number of occurrences is different
+if(sum(stringr::str_count(string = tax$occurrenceIdentifiers, pattern = " ;; ")) + nrow(tax) !=
+  sum(stringr::str_count(string = tax_revized$occurrenceIdentifiers, pattern = " ;; ")) + nrow(tax_revized)){
+    stop("Unexpected occurrences gained or lost!") 
+  
+  # Otherwise: export!
+} else { 
+  write.csv(tax_revized, row.names = FALSE, na = "",
+    file.path("data", "revision-quarantine", paste0("Ranges_Baseline_Traits_Jan-Feb2024", "_updated-on-", Sys.Date(), ".csv")))  
+}
 
 # End ----
